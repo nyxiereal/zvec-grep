@@ -474,7 +474,7 @@ jobs:
         shell: bash
         run: |
           filter='all()'
-          if [[ "$RUNNER_OS" == Windows && "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          if [[ "$RUNNER_OS" == Windows && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             # Exercise path resolution on Windows PRs. The full language suite also runs on Windows nightly.
             filter='not binary_id(=zg-engine::call_resolution_regressions)
               or test(=go_subdirectory_module_and_major_version_imports)
@@ -483,6 +483,9 @@ jobs:
               or test(=rust_split_impls_resolve_relative_modules_within_each_cargo_crate)'
           fi
           cargo nextest run --binaries-metadata target/nextest-binaries.json --no-fail-fast -E "$filter"
+      - name: Measure the full workspace on the same Windows runner
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Windows' && !matrix.cuda
+        run: cargo nextest run --binaries-metadata target/nextest-binaries.json --no-fail-fast -E 'all()'
       - name: Run Windows CUDA workspace tests
         if: matrix.cuda && runner.os == 'Windows'
         run: cargo nextest run --locked --workspace --all-targets --features zg/cuda --no-fail-fast
