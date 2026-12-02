@@ -1103,8 +1103,6 @@ async fn prepare_candidate(
         formats,
         source.bytes,
     )
-    let entities = bind_entities(file.id(), extracted.fragments)?;
-    let owners = entities
     .await?
     {
         CandidateExtraction::Extracted {
@@ -1115,6 +1113,8 @@ async fn prepare_candidate(
             return Ok(skipped_candidate(file));
         }
     };
+    let entities = bind_entities(file.id(), extracted.fragments)?;
+    let owners = entities
         .iter()
         .map(|entity| {
             Ok((
