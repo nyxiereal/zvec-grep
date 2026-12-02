@@ -42,6 +42,7 @@ def _parser() -> argparse.ArgumentParser:
     collect.add_argument("--task", required=True)
     collect.add_argument("--output", type=Path, required=True)
     collect.add_argument("--expected-trials", type=int, default=1)
+    collect.add_argument("--require-graph-trace", action="store_true")
 
     judge = commands.add_parser("judge", help="judge pairs and render the report")
     judge.add_argument("--pairs-root", type=Path, required=True)
@@ -83,6 +84,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 task=args.task,
                 output=args.output,
                 expected_trials=args.expected_trials,
+                require_graph_trace=args.require_graph_trace,
             )
             print(
                 json.dumps(

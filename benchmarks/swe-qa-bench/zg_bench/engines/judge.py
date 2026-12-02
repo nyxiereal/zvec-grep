@@ -276,6 +276,7 @@ def judge_task_trials(
                 "trial_index": trial["trial_index"],
                 "trial_name": trial.get("trial_name"),
                 "judge": judge_result,
+                **({"graph_search": trial["graph_search"]} if "graph_search" in trial else {}),
                 "metrics": {
                     "input_tokens": trial["input_tokens"],
                     "output_tokens": trial["output_tokens"],

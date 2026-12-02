@@ -112,6 +112,16 @@ class ManualBenchmarkAuthorizationTests(unittest.TestCase):
             ],
             "main",
         )
+        for trigger in ("workflow_dispatch", "workflow_call"):
+            graph = self.workflow["on"][trigger]["inputs"]["graph_ranking"]
+            self.assertEqual(graph["default"], "false")
+            self.assertEqual(graph["type"], "boolean")
+        pair = next(
+            step for step in self.workflow["jobs"]["run-pair"]["steps"]
+            if step.get("name") == "Run baseline and zvec-grep on the same runner"
+        )
+        self.assertIn("inputs.graph_ranking", pair["env"]["ZG_BENCH_GRAPH_RANKING"])
+        self.assertIn("--profile all", pair["run"])
 
     def test_every_job_checks_current_permissions_before_checkout_or_model_secrets(
         self,

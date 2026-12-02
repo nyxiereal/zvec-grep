@@ -158,6 +158,30 @@ another model. The independent `embedding` input
 defaults to `local`, using `local/potion-code-16m-v2`; select `remote` to use
 `qwen/qwen3.7-text-embedding`, matching the Retrieval-only workflow.
 
+To compare a graph-ranking experiment with `main`, dispatch this workflow twice
+from the same harness ref with the same `scope`, `model`, and `embedding` inputs
+(for example, `all-full`, `qwen4-max`, and `local`). Pin each `candidate_ref` to a
+commit. Leave `graph_ranking` off for `main` and enable it for the experiment.
+Use `candidate_repository` when the candidate commit lives in another repository.
+The experimental candidate must support the graph-ranking controls. Its setup
+builds or restores a graph index and starts ZG with `pattern_two_track`,
+`complement`, and anchor-tail replacement. The engine suppresses `related:` and
+the search appendix before assembling results. The regular Baseline (no ZG) and
+ZG profiles still run in each workflow. Compare the ZG results for the same tasks
+across the two `report.json` artifacts, including raw cases that are outside the
+default sensitivity filter. The workflow records the graph-ranking input in the
+task-report manifest and uses separate index cache keys.
+
+Before the experimental agent starts, the harness probes the actual MCP server
+using an isolated Python fixture and local embedding. The probe checks that the
+candidate emits graph observations and suppresses `related:` and the appendix.
+It also checks that an explicit graph-off request remains off. The probe calls
+are excluded from trial evidence. Each experimental trial records successful
+searches, searches that ran graph ranking, and searches eligible for anchor-tail
+replacement in its private agent log. The task and aggregate reports retain
+these counts. Agent prompts, tool descriptions, and query parameters follow the
+normal benchmark protocol.
+
 When rescoring saved answers with `judge`, select their execution model, for
 example `--model glm-5.2` for older GLM runs. The judge checks each recorded
 model before sending requests. For older trials without a model field, use
