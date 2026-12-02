@@ -47,6 +47,10 @@ on:
           - repro-3
           - all-full
           - smoke
+      task_id:
+        description: Optional locked task ID for an isolated graph benchmark rerun
+        required: false
+        type: string
       model:
         description: Use this model for both execution and self-judging
         required: true
@@ -151,10 +155,23 @@ jobs:
         id: task-matrix
         env:
           SCOPE: ${{ inputs.scope }}
+          TASK_ID: ${{ inputs.task_id }}
+          GRAPH_RANKING: ${{ inputs.graph_ranking }}
+          EMBEDDING_RUNTIME: ${{ inputs.embedding }}
         run: |
-          uv run --project benchmarks/swe-qa-bench python -m zg_bench.swe_qa matrix \
-            --selection benchmarks/swe-qa-bench/zg_bench/swe_qa/data/selection.json \
-            --scope "$SCOPE" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          selection=benchmarks/swe-qa-bench/zg_bench/swe_qa/data/selection.json
+          if [[ -n "$TASK_ID" ]]; then
+            test "$SCOPE" = all-full
+            test "$GRAPH_RANKING" = true
+            test "$EMBEDDING_RUNTIME" = local
+            task="$(jq -cer --arg task "$TASK_ID" '[.tasks[] | select(.task_id == $task)] | if length == 1 then .[0] else error("task ID must match exactly one locked task") end' "$selection")"
+            jq -r '"tasks=" + ([.task_slug] | tojson), "count=1", "task_ids_json=" + ([.task_id] | tojson)' \
+              <<< "$task" >> "$GITHUB_OUTPUT"
+          else
+            uv run --project benchmarks/swe-qa-bench python -m zg_bench.swe_qa matrix \
+              --selection "$selection" --scope "$SCOPE" >> "$GITHUB_OUTPUT"
+          fi
       - name: Resolve and validate the embedding runtime
         id: embedding
         env:
@@ -288,6 +305,42 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check uv==0.9.17
           uv sync --project benchmarks/swe-qa-bench --frozen
+      - name: Verify the selected task can build a ready graph index
+        if: inputs.task_id != ''
+        env:
+          TASK_NAME: ${{ matrix.task }}
+          EMBEDDING_MODEL: ${{ needs.validate.outputs.embedding-model }}
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/zg-index-preflight"
+          binding="$(uv run --project benchmarks/swe-qa-bench python -c 'from zg_bench.settings import ZVEC_GREP_BINDING_PACKAGE; print(ZVEC_GREP_BINDING_PACKAGE)')"
+          npm install --prefix "$prefix" --omit=optional --no-audit --no-fund \
+            "$RUNNER_TEMP/package/candidate.tgz" "$binding"
+          image="swe-qa-index-preflight:$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker build --tag "$image" "benchmarks/swe-qa-bench/datasets/$TASK_NAME/environment"
+          docker run --rm --workdir /app \
+            --volume "$prefix:/opt/zg-preflight:ro" \
+            --volume "$(dirname "$(command -v node)"):/opt/zg-node:ro" \
+            --volume "$PWD/benchmarks/swe-qa-bench/zg_bench/swe_qa/data/index.ignore:/app/.zg-bench-index.ignore:ro" \
+            "$image" bash -euc '
+              export PATH="/opt/zg-node:/opt/zg-preflight/node_modules/.bin:$PATH"
+              printf ".zg-bench-index.ignore\n" >> .git/info/exclude
+              zg --index --embedding "$1" --ignore-file .zg-bench-index.ignore --graph
+              zg --status --check-ready
+              test -s .zvec-grep/index/graph/graph.sqlite
+              node << "NODE"
+              const manifest = require("./.zvec-grep/manifest.json")
+              if (manifest.index.descriptor.graphIndexing !== true) {
+                throw new Error("graph indexing is disabled in the manifest")
+              }
+              const { DatabaseSync } = require("node:sqlite")
+              const graph = new DatabaseSync(".zvec-grep/index/graph/graph.sqlite", { readOnly: true })
+              const { count } = graph.prepare("SELECT count(*) AS count FROM edges").get()
+              graph.close()
+              if (count === 0) throw new Error("the graph has no edges")
+              console.log("Verified ready workspace with graph edges:", count)
+          NODE
+            ' bash "$EMBEDDING_MODEL"
       - name: Run baseline and zvec-grep on the same runner
         env:
           GLM_API_KEY: ${{ secrets.GLM_API_KEY }}
