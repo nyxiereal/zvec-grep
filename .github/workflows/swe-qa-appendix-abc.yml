@@ -4,7 +4,10 @@ run-name: SWE-QA20 / appendix A-B-C
 on:
   push:
     branches: [codex/swe-qa-appendix-abc]
-    paths: [".github/workflows/swe-qa-appendix-abc.yml"]
+    paths:
+      - ".github/workflows/swe-qa-appendix-*.yml"
+      - "benchmarks/swe-qa-bench/zg_bench/swe_qa/appendix_*"
+      - "benchmarks/swe-qa-bench/zg_bench/swe_qa/data/appendix_replay.json"
   workflow_dispatch:
 
 permissions: {}

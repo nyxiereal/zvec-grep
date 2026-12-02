@@ -40,6 +40,7 @@ docker run --rm --workdir /app \
         C) export ZG_SEARCH_APPENDIX=pool ;;
       esac
       export ZG_BENCH_GRAPH_TRACE_FILE="/output/$arm-trace.jsonl"
+      : > "$ZG_BENCH_GRAPH_TRACE_FILE"
       zg --server on
       zg --server status --check-ready
       node /opt/zg-replay/appendix_replay.mjs "$1" "$arm" /output
