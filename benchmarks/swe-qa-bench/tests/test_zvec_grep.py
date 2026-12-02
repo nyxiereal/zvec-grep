@@ -183,7 +183,9 @@ class _SetupHarness(ZvecGrepMixin, _SetupBase):
         if command == "zg --server status --check-ready":
             return _Result(stdout="Server: ready\n")
         if "graph-probe.mjs --create-fixture" in command:
-            return _Result(stdout='[{"version":1}]\n')
+            return _Result(
+                stdout='Workspace index built\nZG_BENCH_GRAPH_PROBE=[{"version":1}]\n'
+            )
         if command == "rm -rf -- .zvec-grep":
             shutil.rmtree(index_dir, ignore_errors=True)
             return _Result()

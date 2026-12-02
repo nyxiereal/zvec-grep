@@ -32,6 +32,7 @@ from ..settings import (
 
 _SETUP_METADATA_FILENAME = "zvec-grep-setup.json"
 _GRAPH_TRACE_PATH = f"/logs/agent/{ZVEC_GREP_GRAPH_TRACE_FILENAME}"
+_GRAPH_PROBE_PREFIX = "ZG_BENCH_GRAPH_PROBE="
 _INDEX_IGNORE_TARGET = ".zg-bench-index.ignore"
 _MAX_METADATA_OUTPUT_CHARS = 20_000
 _NVM_INIT = 'if [ -s "$HOME/.nvm/nvm.sh" ]; then . "$HOME/.nvm/nvm.sh"; fi;'
@@ -632,12 +633,24 @@ class ZvecGrepMixin:
                 f"node {script} --create-fixture \"$probe_root\"\n"
                 'zg --index "$probe_root" --mode direct --graph '
                 "--embedding local/potion-code-16m-v2 --device cpu >&2\n"
-                f'node {script} "$probe_root" {shlex.quote(_GRAPH_TRACE_PATH)}\n'
+                f'probe_json=$(node {script} "$probe_root" {shlex.quote(_GRAPH_TRACE_PATH)})\n'
+                f"printf '\\n{_GRAPH_PROBE_PREFIX}%s\\n' \"$probe_json\"\n"
                 f": > {shlex.quote(_GRAPH_TRACE_PATH)}"
             ),
             timeout_sec=180,
         )
-        return json.loads(result.stdout)
+        # Harbor's Docker environment merges index logs and probe output.
+        payloads = [
+            line.removeprefix(_GRAPH_PROBE_PREFIX)
+            for line in (result.stdout or "").splitlines()
+            if line.startswith(_GRAPH_PROBE_PREFIX)
+        ]
+        if len(payloads) != 1:
+            raise RuntimeError(
+                f"Expected one graph probe result, found {len(payloads)}.\n"
+                f"{self._bounded_output(result.stdout)}"
+            )
+        return json.loads(payloads[0])
 
     def _mcp_install_environment(self) -> dict[str, str] | None:
         """Return target-specific environment for `zg --install`."""
