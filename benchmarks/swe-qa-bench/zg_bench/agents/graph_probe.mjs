@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [root, traceFile, mode = "suppressed", url = "http://127.0.0.1:7999/mcp"] =
+const [root, traceFile, mode = "suppressed", url = "http://127.0.0.1:7999/mcp", appendix = "off"] =
   process.argv.slice(2);
 assert.ok(root && traceFile);
 if (root === "--create-fixture") {
@@ -85,7 +85,8 @@ for (const [index, row] of observations.entries()) {
   assert.equal(row.policy, probe.active ? "pattern_two_track" : null);
   if (probe.active) assert.ok(row.expanded_candidates > 0, "probe did not reach its graph neighbor");
   assert.equal(row.anchor_tail_eligible, probe.eligible);
-  assert.equal(row.appendix_present, false);
+  assert.equal(typeof row.appendix_present, "boolean");
+  if (appendix === "off") assert.equal(row.appendix_present, false);
   if (!visible || !probe.active) assert.equal(row.related_count, 0);
   if (visible && index === 0) assert.ok(row.related_count > 0);
 }

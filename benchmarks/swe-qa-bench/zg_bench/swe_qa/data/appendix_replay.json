@@ -1,0 +1,57 @@
+{
+  "astropy-38": [
+    {
+      "limit": 10,
+      "query": "Simple Imaging Polynomial SIP distortion correction transform input coordinates shifted values before polynomial application"
+    },
+    {
+      "fts": "[\"SIP\", \"sip_pix2foc\", \"SIP evaluation\"]",
+      "fuse": true,
+      "limit": 12,
+      "query": "Simple Imaging Polynomial SIP distortion correction transformation input coordinates shifted intermediate values before polynomial evaluation"
+    }
+  ],
+  "matplotlib-37": [
+    {
+      "fuse": true,
+      "limit": 15,
+      "query": "FontInfo NamedTuple font metrics glyph propagation mathtext rendering pipeline postscript_name FT2Font"
+    },
+    {
+      "limit": 15,
+      "query": "FontInfo NamedTuple font metrics glyph propagation mathtext rendering postscript_name FT2Font"
+    }
+  ],
+  "requests-16": [
+    {
+      "limit": 10,
+      "query": "SessionRedirectMixin redirect handling cookie extraction merge_cookies prepare_cookies across redirect hops cookie jar consistency"
+    },
+    {
+      "fts": "[\"SessionRedirectMixin\", \"extract_cookies_to_jar\", \"merge_cookies\", \"resolve_redirects\"]",
+      "fuse": true,
+      "limit": 12,
+      "query": "SessionRedirectMixin redirect handling cookie extraction merge_cookies prepare_cookies cookie jar consistency across redirect hops"
+    }
+  ],
+  "sympy-38": [
+    {
+      "limit": 15,
+      "query": "deprecated matrix entry method data flow through matrix determinant class method to determinant computation module"
+    },
+    {
+      "limit": 15,
+      "query": "deprecated matrix entry method data flow to matrix determinant class method and determinant computation module"
+    }
+  ],
+  "xarray-46": [
+    {
+      "limit": 15,
+      "query": "cumprod cumulative product skipna NaN propagation numeric_only filtering reduce"
+    },
+    {
+      "limit": 15,
+      "queries": "[\"cumprod cumulative product NaN propagation skipna True False data flow\", \"numeric_only filtering before reduce operation in cumulative computation\"]"
+    }
+  ]
+}

@@ -1,0 +1,115 @@
+name: SWE-QA appendix task
+
+on:
+  workflow_call:
+    inputs:
+      task:
+        required: true
+        type: string
+      candidate:
+        required: true
+        type: string
+    secrets:
+      GLM_API_KEY:
+        required: true
+
+permissions: {}
+
+jobs:
+  run-task:
+    name: A/B/C / ${{ inputs.task }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      -
+        name: Authorize benchmark run
+        id: authorize
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BENCH_REPOSITORY: ${{ github.repository }}
+          BENCH_EVENT_NAME: ${{ github.event_name }}
+          BENCH_REF: ${{ github.ref }}
+          BENCH_ACTOR: ${{ github.actor }}
+          BENCH_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          if [[ "$BENCH_REF" != refs/heads/codex/swe-qa-appendix-abc ]] ||
+             [[ "$BENCH_EVENT_NAME" != workflow_dispatch && "$BENCH_EVENT_NAME" != push ]]; then
+            echo "::error::Appendix evaluation must run from its dedicated benchmark branch."
+            exit 1
+          fi
+          if [[ -z "$BENCH_ACTOR" || -z "$BENCH_TRIGGERING_ACTOR" ]]; then
+            echo "::error::Both the original actor and the current triggering actor are required."
+            exit 1
+          fi
+          for actor in "$BENCH_ACTOR" "$BENCH_TRIGGERING_ACTOR"; do
+            # The legacy permission field maps maintain to write; use role_name.
+            role="$(gh api "repos/$BENCH_REPOSITORY/collaborators/$actor/permission" --jq '.role_name')"
+            case "$role" in
+              admin|maintain)
+                echo "Authorized $actor with repository role $role."
+                ;;
+              *)
+                echo "::error::SWE-QA Bench requires the admin or maintain repository role; $actor has $role."
+                exit 1
+                ;;
+            esac
+          done
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v8
+        with:
+          name: swe-qa-rust-candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/package
+      - name: Verify the candidate package identity
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+        run: node benchmarks/shared/rust-package-cache.mjs verify --directory "$RUNNER_TEMP/package" --commit "$CANDIDATE"
+      - name: Install locked benchmark environment
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.9.17
+          uv sync --project benchmarks/swe-qa-bench --frozen
+      - name: Run and judge the three appendix arms
+        env:
+          GLM_API_KEY: ${{ secrets.GLM_API_KEY }}
+          SWE_QA_MODEL_BASE_URL: ${{ vars.SWE_QA_MODEL_BASE_URL }}
+          ZG_BENCH_INDEX_SEED_DIR: ${{ runner.temp }}/appendix-index-seed
+          TASK_NAME: ${{ inputs.task }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          set -euo pipefail
+          uv run --project benchmarks/swe-qa-bench python -m zg_bench.swe_qa.appendix_abc run \
+            --task "$TASK_NAME" --candidate "$CANDIDATE" --package "$RUNNER_TEMP/package/candidate.tgz" \
+            --runs "$RUNNER_TEMP/appendix-runs" --output "$RUNNER_TEMP/appendix-report/task-report.json"
+      - name: Reject secret leakage in artifacts
+        id: secret-scan
+        if: always() && steps.authorize.outcome == 'success'
+        env:
+          GLM_API_KEY: ${{ secrets.GLM_API_KEY }}
+        run: >-
+          uv run --project benchmarks/swe-qa-bench python -m zg_bench.ci.secret_scan
+          --secret-env GLM_API_KEY
+          --root "$RUNNER_TEMP/appendix-runs"
+          --root "$RUNNER_TEMP/appendix-report"
+      - name: Upload this task's evidence
+        if: always() && steps.authorize.outcome == 'success' && steps.secret-scan.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: appendix-abc-task-${{ github.run_id }}-${{ inputs.task }}
+          path: |
+            ${{ runner.temp }}/appendix-runs/
+            ${{ runner.temp }}/appendix-report/
+          include-hidden-files: true
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 30

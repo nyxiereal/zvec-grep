@@ -1,0 +1,255 @@
+name: SWE-QA20 appendix A/B/C
+run-name: SWE-QA20 / appendix A-B-C
+
+on:
+  push:
+    branches: [codex/swe-qa-appendix-abc]
+    paths: [".github/workflows/swe-qa-appendix-abc.yml"]
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  APPENDIX_CANDIDATE: f3be44e3e4a4ad40044359249c5d5ef49cd4e061
+
+jobs:
+  validate:
+    name: Validate the locked appendix experiment
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      pilot: ${{ steps.matrix.outputs.pilot }}
+      remaining: ${{ steps.matrix.outputs.remaining }}
+    steps:
+      - &authorize-benchmark
+        name: Authorize benchmark run
+        id: authorize
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BENCH_REPOSITORY: ${{ github.repository }}
+          BENCH_EVENT_NAME: ${{ github.event_name }}
+          BENCH_REF: ${{ github.ref }}
+          BENCH_ACTOR: ${{ github.actor }}
+          BENCH_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          if [[ "$BENCH_REF" != refs/heads/codex/swe-qa-appendix-abc ]] ||
+             [[ "$BENCH_EVENT_NAME" != workflow_dispatch && "$BENCH_EVENT_NAME" != push ]]; then
+            echo "::error::Appendix evaluation must run from its dedicated benchmark branch."
+            exit 1
+          fi
+          if [[ -z "$BENCH_ACTOR" || -z "$BENCH_TRIGGERING_ACTOR" ]]; then
+            echo "::error::Both the original actor and the current triggering actor are required."
+            exit 1
+          fi
+          for actor in "$BENCH_ACTOR" "$BENCH_TRIGGERING_ACTOR"; do
+            # The legacy permission field maps maintain to write; use role_name.
+            role="$(gh api "repos/$BENCH_REPOSITORY/collaborators/$actor/permission" --jq '.role_name')"
+            case "$role" in
+              admin|maintain)
+                echo "Authorized $actor with repository role $role."
+                ;;
+              *)
+                echo "::error::SWE-QA Bench requires the admin or maintain repository role; $actor has $role."
+                exit 1
+                ;;
+            esac
+          done
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Install and validate the locked evaluation
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.9.17
+          uv sync --project benchmarks/swe-qa-bench --frozen
+          npm install --global opencode-ai@1.18.4
+          OPENCODE_BENCHMARK_TEST_BINARY=opencode \
+            uv run --project benchmarks/swe-qa-bench python -m unittest discover -s benchmarks/swe-qa-bench/tests
+          uv run --project benchmarks/swe-qa-bench python -m zg_bench.swe_qa validate \
+            --selection benchmarks/swe-qa-bench/zg_bench/swe_qa/data/selection.json \
+            --references benchmarks/swe-qa-bench/zg_bench/swe_qa/data/references.json \
+            --dataset benchmarks/swe-qa-bench/datasets
+      - id: matrix
+        run: uv run --project benchmarks/swe-qa-bench python -m zg_bench.swe_qa.appendix_abc matrix >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Build the shared Rust candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.rust-candidate.outputs.commit }}
+    steps:
+      - *authorize-benchmark
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Verify that the candidate is pinned
+        run: '[[ "$APPENDIX_CANDIDATE" =~ ^[0-9a-f]{40}$ ]]'
+      - name: Build and verify the selected Rust package
+        id: rust-candidate
+        uses: ./.github/actions/rust-candidate-package
+        with:
+          candidate_repository: ${{ github.repository }}
+          candidate_ref: ${{ env.APPENDIX_CANDIDATE }}
+          cache_namespace: swe-qa-rust
+      - uses: actions/upload-artifact@v7
+        with:
+          name: swe-qa-rust-candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/rust-package-cache/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  replay:
+    name: Replay without a model / ${{ matrix.task }}
+    needs: [validate, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(needs.validate.outputs.pilot) }}
+    steps:
+      - *authorize-benchmark
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v8
+        with:
+          name: swe-qa-rust-candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/package
+      - name: Verify package identity
+        env:
+          CANDIDATE: ${{ needs.package.outputs.commit }}
+        run: node benchmarks/shared/rust-package-cache.mjs verify --directory "$RUNNER_TEMP/package" --commit "$CANDIDATE"
+      - name: Install locked benchmark environment
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.9.17
+          uv sync --project benchmarks/swe-qa-bench --frozen
+      - name: Verify graph index, then compare identical MCP requests
+        env:
+          TASK_NAME: ${{ matrix.task }}
+        run: >-
+          bash benchmarks/swe-qa-bench/zg_bench/swe_qa/appendix_replay.sh
+          "$TASK_NAME" "$RUNNER_TEMP/package/candidate.tgz" "$RUNNER_TEMP/appendix-replay"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appendix-abc-replay-${{ matrix.task }}
+          path: ${{ runner.temp }}/appendix-replay/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  replay-gate:
+    name: Confirm both appendices are visible
+    needs: replay
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - *authorize-benchmark
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: appendix-abc-replay-*
+          path: ${{ runner.temp }}/replays
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          import json, os
+
+          paths = sorted((Path(os.environ["RUNNER_TEMP"]) / "replays").rglob("summary.json"))
+          assert len(paths) == 5, "expected a replay report for each pilot task"
+          reports = [json.loads(path.read_text()) for path in paths]
+          for arm in ("B", "C"):
+              shown = sum(row["appendixBytes"] > 0 for report in reports for row in report["arms"][arm])
+              assert shown, f"{arm} never delivered an appendix in replay"
+              print(f"{arm} showed evidence in {shown}/20 replay requests")
+          PY
+
+  pilot:
+    name: Pilot
+    needs: [validate, package, replay-gate]
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        task: ${{ fromJSON(needs.validate.outputs.pilot) }}
+    uses: ./.github/workflows/swe-qa-appendix-task.yml
+    with:
+      task: ${{ matrix.task }}
+      candidate: ${{ needs.package.outputs.commit }}
+    secrets:
+      GLM_API_KEY: ${{ secrets.GLM_API_KEY }}
+
+  remaining:
+    name: Remaining tasks
+    needs: [validate, package, pilot]
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        task: ${{ fromJSON(needs.validate.outputs.remaining) }}
+    uses: ./.github/workflows/swe-qa-appendix-task.yml
+    with:
+      task: ${{ matrix.task }}
+      candidate: ${{ needs.package.outputs.commit }}
+    secrets:
+      GLM_API_KEY: ${{ secrets.GLM_API_KEY }}
+
+  aggregate:
+    name: Aggregate available appendix trials
+    needs: [pilot, remaining]
+    if: ${{ always() && needs.pilot.result != 'skipped' && needs.pilot.result != 'cancelled' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - *authorize-benchmark
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: appendix-abc-task-${{ github.run_id }}-*
+          path: ${{ runner.temp }}/appendix-tasks
+      - name: Combine comparable tasks
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.9.17
+          uv sync --project benchmarks/swe-qa-bench --frozen
+          uv run --project benchmarks/swe-qa-bench python -m zg_bench.swe_qa.appendix_abc aggregate \
+            --source "$RUNNER_TEMP/appendix-tasks" --output "$RUNNER_TEMP/appendix-summary"
+          cat "$RUNNER_TEMP/appendix-summary/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appendix-abc-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/appendix-summary/
+          if-no-files-found: error
+          retention-days: 90

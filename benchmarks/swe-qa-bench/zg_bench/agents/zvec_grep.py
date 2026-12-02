@@ -122,6 +122,12 @@ class ZvecGrepMixin:
             if graph_ranking not in ("0", "1"):
                 raise ValueError(f"{ZVEC_GREP_GRAPH_RANKING_ENV} must be 0 or 1")
         self._graph_ranking = graph_ranking == "1"
+        self._benchmark_appendix = os.environ.get("ZG_BENCH_APPENDIX")
+        if self._benchmark_appendix is not None and (
+            not self._graph_ranking
+            or self._benchmark_appendix not in ("off", "graph", "pool")
+        ):
+            raise ValueError("ZG_BENCH_APPENDIX requires graph ranking and off, graph or pool")
         self._graph_indexing = (
             self._graph_ranking
             if graph_ranking is not None
@@ -567,6 +573,13 @@ class ZvecGrepMixin:
                 "ZG_SEARCH_APPENDIX": "",
                 "ZG_BENCH_GRAPH_TRACE_FILE": _GRAPH_TRACE_PATH,
             }
+            if self._benchmark_appendix is not None:
+                ranking_environment.update({
+                    "ZG_SEARCH_SUPPLEMENTS_OFF": "0",
+                    "ZG_SEARCH_RELATED_OFF": "1",
+                    "ZG_SEARCH_APPENDIX": "" if self._benchmark_appendix == "off" else self._benchmark_appendix,
+                    "ZG_SEARCH_APPENDIX_DIAGNOSTICS": "off",
+                })
             install_environment = {
                 **(install_environment or {}),
                 **ranking_environment,
@@ -624,6 +637,7 @@ class ZvecGrepMixin:
         await environment.upload_file(
             Path(__file__).with_name("graph_probe.mjs"), script
         )
+        appendix = shlex.quote(self._benchmark_appendix or "off")
         result = await self.exec_as_agent(
             environment,
             command=(
@@ -633,7 +647,8 @@ class ZvecGrepMixin:
                 f"node {script} --create-fixture \"$probe_root\"\n"
                 'zg --index "$probe_root" --mode direct --graph '
                 "--embedding local/potion-code-16m-v2 --device cpu >&2\n"
-                f'probe_json=$(node {script} "$probe_root" {shlex.quote(_GRAPH_TRACE_PATH)})\n'
+                f'probe_json=$(node {script} "$probe_root" {shlex.quote(_GRAPH_TRACE_PATH)} '
+                f'suppressed http://127.0.0.1:7999/mcp {appendix})\n'
                 f"printf '\\n{_GRAPH_PROBE_PREFIX}%s\\n' \"$probe_json\"\n"
                 f": > {shlex.quote(_GRAPH_TRACE_PATH)}"
             ),
