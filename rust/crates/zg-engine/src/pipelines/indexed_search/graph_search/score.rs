@@ -566,6 +566,7 @@ pub(super) fn select_two_track(
     // out-of-pool structural targets without evicting any Top-K hybrid hit.
     let mut related_items = Vec::new();
     if std::env::var_os("ZG_SEARCH_SUPPLEMENTS_OFF").is_none_or(|value| value != "1")
+        && std::env::var_os("ZG_SEARCH_RELATED_OFF").is_none_or(|value| value != "1")
         && graph_policy != GraphRankingPolicy::InPoolRerankOnly
         && !expansion.out_of_pool_entities.is_empty()
     {
